@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import type { ScanLanguageMode } from "@/lib/constants";
 import { searchOnlineTcgCards } from "@/lib/tcg";
 
+// Vercel Hobby functions default to ~10s; the lookup fans out to the public
+// TCG API, so allow a bounded longer budget (Pro allows up to 300s).
+export const maxDuration = 30;
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);

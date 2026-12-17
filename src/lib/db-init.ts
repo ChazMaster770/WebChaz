@@ -99,13 +99,54 @@ export function ensureDatabaseReady(): Promise<void> {
   return globalDb.__chazmasterDbReady;
 }
 
+/**
+ * Drizzle wraps driver errors ("Failed query: ..."), so the real PostgreSQL
+ * message and SQLSTATE live in `cause`. Walk the whole chain.
+ */
+function* errorChain(err: unknown): Generator<{ message: string; code: string }> {
+  let current: unknown = err;
+  let depth = 0;
+  while (current && depth < 8) {
+    const e = current as { message?: unknown; code?: unknown; cause?: unknown };
+    yield {
+      message: typeof e.message === "string" ? e.message.toLowerCase() : "",
+      code: typeof e.code === "string" ? e.code : "",
+    };
+    current = e.cause;
+    depth++;
+  }
+}
+
+/** True when PostgreSQL says a table/relation is missing (SQLSTATE 42P01). */
+export function isMissingRelationError(err: unknown): boolean {
+  for (const entry of errorChain(err)) {
+    if (
+      entry.message.includes("does not exist") ||
+      entry.message.includes("undefined_table") ||
+      entry.code === "42P01" ||
+      /\b42p01\b/.test(entry.message)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Forget the memoized "schema ready" state so the next call re-verifies. */
+export function resetDatabaseReady(): void {
+  globalDb.__chazmasterDbReady = undefined;
+}
+
 export function describeDbError(err: unknown): {
   error: string;
   code: string;
   hint: string;
 } {
-  const raw = err instanceof Error ? err.message : String(err);
-  const message = raw.toLowerCase();
+  const chain = Array.from(errorChain(err)).filter((e) => e.message || e.code);
+  const raw =
+    (err instanceof Error && err.message ? err.message : String(err)) +
+    (chain.length > 1 && chain[1].message ? ` | cause: ${chain[1].message}` : "");
+  const message = chain.map((e) => `${e.message} ${e.code}`).join(" ").toLowerCase();
 
   if (
     message.includes("database_url") ||
@@ -122,11 +163,7 @@ export function describeDbError(err: unknown): {
     };
   }
 
-  if (
-    message.includes("does not exist") ||
-    message.includes("relation") ||
-    message.includes("undefined_table")
-  ) {
+  if (message.includes("does not exist") || message.includes("undefined_table") || message.includes("42p01")) {
     return {
       error: "Database tables are missing.",
       code: "DB_TABLES_MISSING",

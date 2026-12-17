@@ -34,16 +34,17 @@ export interface ScannedCardResponse {
 const workerCache: Partial<Record<"eng" | "jpn", Promise<Worker>>> = {};
 const workQueue: { current: Promise<unknown> } = { current: Promise.resolve() };
 
+/**
+ * No explicit paths on purpose: tesseract.js v7 resolves its OWN
+ * version-matched CDN defaults (worker @v7 + tesseract.js-core@v7).
+ * Hardcoding older versions made the v7 library talk to a v5 worker,
+ * whose handshake never completed — that is what froze the scan.
+ */
 async function getWorker(lang: "eng" | "jpn"): Promise<Worker> {
   if (!workerCache[lang]) {
     workerCache[lang] = (async () => {
       const Tesseract = await import("tesseract.js");
-      const worker = await Tesseract.createWorker(lang, 1, {
-        workerPath: "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js",
-        corePath: "https://cdn.jsdelivr.net/npm/tesseract.js-core@5",
-        langPath: "https://tessdata.projectnaptha.com/4.0.0",
-      });
-      return worker;
+      return await Tesseract.createWorker(lang, 1);
     })().catch((err) => {
       delete workerCache[lang];
       throw err;
@@ -52,21 +53,54 @@ async function getWorker(lang: "eng" | "jpn"): Promise<Worker> {
   return workerCache[lang]!;
 }
 
+/** A hung OCR job must never freeze the UI or block later scans. */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)),
+      ms
+    );
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
+
 async function recognize(lang: "eng" | "jpn", source: HTMLCanvasElement): Promise<string> {
-  const run = async () => {
+  const run = async (): Promise<string> => {
     try {
-      const worker = await getWorker(lang);
-      const res = await worker.recognize(source);
+      const worker = await withTimeout(getWorker(lang), 30000, `Starting ${lang} OCR engine`);
+      const res = await withTimeout(worker.recognize(source), 20000, `${lang} text recognition`);
       return (res.data?.text || "").trim();
-    } catch {
+    } catch (firstError) {
+      // Drop the possibly-broken worker and retry once with a fresh one
       delete workerCache[lang];
-      const worker = await getWorker(lang);
-      const res = await worker.recognize(source);
-      return (res.data?.text || "").trim();
+      try {
+        const worker = await withTimeout(getWorker(lang), 30000, `Restarting ${lang} OCR engine`);
+        const res = await withTimeout(worker.recognize(source), 20000, `${lang} text recognition`);
+        return (res.data?.text || "").trim();
+      } catch {
+        throw firstError instanceof Error
+          ? firstError
+          : new Error("OCR engine could not start (CDN may be blocked).");
+      }
     }
   };
+
+  // Chain onto the queue, but recover on rejection so one failure
+  // can never poison every future scan.
   const next = workQueue.current.then(run, run);
-  workQueue.current = next.catch(() => undefined);
+  workQueue.current = next.then(
+    () => undefined,
+    () => undefined
+  );
   return next;
 }
 
@@ -186,7 +220,7 @@ export async function scanPokemonCardImage(
   const wantJa = language === "ja" || language === "auto";
   const wantEn = language === "en" || language === "auto";
 
-  onProgress?.("Reading card text on your device (日本語 + English)...", 30);
+  onProgress?.("Loading OCR engine + reading card text (日本語 + English)...", 30);
 
   const topBlack = cropInk(img, 0.1, 0.02, 0.8, 0.1, 1050, "black");
   const topGray = cropInk(img, 0.06, 0.015, 0.85, 0.13, 1000, "gray");

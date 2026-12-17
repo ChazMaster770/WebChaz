@@ -42,9 +42,13 @@ export function CardDetailModal({
 }: CardDetailModalProps) {
   const [showCaptured, setShowCaptured] = useState(false);
 
-  useEffect(() => {
+  // Reset the photo toggle when a different card opens — the React-recommended
+  // "adjust state during render" pattern instead of an effect.
+  const [prevCardId, setPrevCardId] = useState<number | undefined>(undefined);
+  if (card?.id !== prevCardId) {
+    setPrevCardId(card?.id);
     setShowCaptured(false);
-  }, [card?.id]);
+  }
 
   useEffect(() => {
     if (!card) return;

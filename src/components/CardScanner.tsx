@@ -72,6 +72,9 @@ export function CardScanner({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [capturedDataUrl, setCapturedDataUrl] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  // Guards against stale scans: every new scan/reset bumps the id so late
+  // callbacks (or a fired safety timer) can never clobber the current UI.
+  const scanIdRef = useRef(0);
   const [scanStage, setScanStage] = useState("");
   const [scanPercent, setScanPercent] = useState(0);
   const [autoAdd, setAutoAdd] = useState(true);
@@ -315,37 +318,45 @@ export function CardScanner({
   const processCardImage = useCallback(
     async (sourceUrl: string, overrideLang?: ScanLanguageMode) => {
       const scanLang = overrideLang ?? languageMode;
+      const scanId = ++scanIdRef.current;
+      const isCurrent = () => scanIdRef.current === scanId;
+
       setPreviewUrl(sourceUrl);
       setScanning(true);
-      setScanStage("Enhancing image for Japanese (日本語) + English OCR...");
+      setScanStage("Loading OCR engine + reading card text (日本語 + English)...");
       setScanPercent(15);
       setSearchMessage(null);
       setRecentlyAdded(null);
       setDetectedInfo(null);
       setCandidates([]);
 
-      // Safety: if scan takes > 28s, stop and let user enter manually
+      // Safety net: first scan downloads the OCR language models, so allow
+      // generous time, but never leave the spinner hanging forever.
       const safetyTimer = setTimeout(() => {
-        if (scanning) {
+        if (isCurrent()) {
+          scanIdRef.current += 1;
           setScanning(false);
           setSearchMessage(
-            "Scan took too long (photo may be too large or blurry). Enter the Pokémon name + bottom card # manually on the right, or tap 'Save custom card with my photo'."
+            "Scan took too long. Enter the Pokémon name + bottom card # manually on the right, or use 'Add manually' to save this card."
           );
           setShowManualForm(true);
         }
-      }, 28000);
+      }, 45000);
 
       try {
         const scanned = await scanPokemonCardImage(
           sourceUrl,
           scanLang,
           (stage: string, pct: number) => {
-            setScanStage(stage);
-            setScanPercent(pct);
+            if (isCurrent()) {
+              setScanStage(stage);
+              setScanPercent(pct);
+            }
           }
         );
 
         clearTimeout(safetyTimer);
+        if (!isCurrent()) return; // user skipped/reset meanwhile
 
         setCapturedDataUrl(scanned.capturedDataUrl);
         setPokemonName(scanned.pokemonName);
@@ -400,10 +411,11 @@ export function CardScanner({
         }
       } catch (err) {
         clearTimeout(safetyTimer);
+        if (!isCurrent()) return; // a newer scan/reset owns the UI now
         setScanning(false);
         setSearchMessage(
           err instanceof Error
-            ? `${err.message}. You can also search by Pokémon name (EN / 日本語) or Japanese set code + card # (e.g. sv2a 201/165) on the right.`
+            ? `${err.message}. Enter the Pokémon name (EN / 日本語) or Japanese set code + card # (e.g. sv2a 201/165) manually on the right.`
             : "Photo captured — enter the Pokémon name (EN / 日本語) or bottom card number to fetch online card details."
         );
       }
@@ -488,6 +500,7 @@ export function CardScanner({
   };
 
   const handleResetScanner = () => {
+    scanIdRef.current += 1;
     stopCamera();
     setPreviewUrl(null);
     setCapturedDataUrl(null);
@@ -839,6 +852,7 @@ export function CardScanner({
                       <button
                         type="button"
                         onClick={() => {
+                          scanIdRef.current += 1;
                           setScanning(false);
                           setSearchMessage(
                             "Skipped OCR. Enter Pokémon name + bottom card # manually, or save with your photo."

@@ -400,6 +400,11 @@ const INITIAL_CARDS: NewCollectionCard[] = [
 
 let seedPromise: Promise<void> | null = null;
 
+/** Forget the memoized seed state (used when tables were recreated). */
+export function resetSeeding(): void {
+  seedPromise = null;
+}
+
 export async function ensureSeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
 

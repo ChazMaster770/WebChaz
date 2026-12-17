@@ -343,7 +343,7 @@ async function fetchJson<T>(url: string): Promise<T | null> {
         Accept: "application/json",
         "User-Agent": "ChazMasterAlbum/2.0",
       },
-      signal: AbortSignal.timeout(6500),
+      signal: AbortSignal.timeout(5000),
       next: { revalidate: 3600 },
     });
     if (!res.ok) return null;
@@ -647,7 +647,7 @@ async function searchJapaneseDatabase(opts: {
       return { brief: b, preScore: s };
     })
     .sort((a, b) => b.preScore - a.preScore)
-    .slice(0, 12);
+    .slice(0, 8);
 
   const fetchedDetails = await Promise.all(
     preRanked.map(({ brief }) =>
@@ -719,7 +719,7 @@ async function searchJapaneseDatabase(opts: {
   });
 
   scored.sort((a, b) => b.rawScore - a.rawScore || b.confidence - a.confidence);
-  const topScored = scored.slice(0, 10);
+  const topScored = scored.slice(0, 8);
 
   // Resolve Japanese images in parallel (TCGdex JA first, LimitlessTCG JP second)
   const resolvedImages = await Promise.all(

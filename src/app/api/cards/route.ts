@@ -4,18 +4,36 @@ import { db } from "@/db";
 import { cardPhotos, collectionCards } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { describeDbError, ensureDatabaseReady } from "@/lib/db-init";
+import {
+  describeDbError,
+  ensureDatabaseReady,
+  isMissingRelationError,
+  resetDatabaseReady,
+} from "@/lib/db-init";
+import { resetSeeding } from "@/db/seed";
+
+const loadCards = async () => {
+  await ensureDatabaseReady();
+  await ensureSeeded();
+  return db
+    .select()
+    .from(collectionCards)
+    .orderBy(desc(collectionCards.createdAt), desc(collectionCards.id));
+};
 
 export async function GET() {
   try {
-    await ensureDatabaseReady();
-    await ensureSeeded();
-
-    const cards = await db
-      .select()
-      .from(collectionCards)
-      .orderBy(desc(collectionCards.createdAt), desc(collectionCards.id));
-
+    let cards;
+    try {
+      cards = await loadCards();
+    } catch (err) {
+      // Self-heal: if the schema disappeared (restore, manual drop, provider
+      // migration), rebuild tables + seed once instead of serving empty data.
+      if (!isMissingRelationError(err)) throw err;
+      resetDatabaseReady();
+      resetSeeding();
+      cards = await loadCards();
+    }
     return NextResponse.json({ cards });
   } catch (err) {
     console.error("Error fetching collection cards:", err);

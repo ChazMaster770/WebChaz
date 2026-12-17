@@ -115,24 +115,6 @@ export function AdminPortal({ initialAuthed }: { initialAuthed: boolean }) {
     }
   }, []);
 
-  const runDbSetup = useCallback(async () => {
-    setDbFixing(true);
-    try {
-      const res = await fetch("/api/db/status", { method: "POST" });
-      const data = (await res.json()) as { success?: boolean; hint?: string };
-      if (data.success) {
-        notify("Database tables are ready");
-        await refreshDbStatus();
-        await fetchAdminData();
-      } else {
-        notify(data.hint || "Database setup failed");
-        await refreshDbStatus();
-      }
-    } finally {
-      setDbFixing(false);
-    }
-  }, [notify, refreshDbStatus]);
-
   const fetchAdminData = useCallback(async () => {
     setLoadingData(true);
     try {
@@ -156,11 +138,34 @@ export function AdminPortal({ initialAuthed }: { initialAuthed: boolean }) {
     }
   }, []);
 
+  const runDbSetup = useCallback(async () => {
+    setDbFixing(true);
+    try {
+      const res = await fetch("/api/db/status", { method: "POST" });
+      const data = (await res.json()) as { success?: boolean; hint?: string };
+      if (data.success) {
+        notify("Database tables are ready");
+        await refreshDbStatus();
+        await fetchAdminData();
+      } else {
+        notify(data.hint || "Database setup failed");
+        await refreshDbStatus();
+      }
+    } finally {
+      setDbFixing(false);
+    }
+  }, [notify, refreshDbStatus, fetchAdminData]);
+
+
   useEffect(() => {
-    if (authenticated) {
+    if (!authenticated) return;
+    // Deferred one tick: fetchAdminData sets loading state synchronously and
+    // React 19 forbids setState directly in the effect body.
+    const timer = window.setTimeout(() => {
       void fetchAdminData();
       void refreshDbStatus();
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [authenticated, fetchAdminData, refreshDbStatus]);
 
   const handleLogin = async (e?: React.FormEvent, overridePin?: string) => {

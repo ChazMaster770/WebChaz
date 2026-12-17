@@ -39,8 +39,10 @@ export function ClientAlbum({ initialCards }: { initialCards: AlbumCard[] }) {
   const [hydrated, setHydrated] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Sync fresh cards on focus and hydrate basket from localStorage
+  // Hydrate basket from localStorage. Deferred one tick so React never runs
+  // setState synchronously during the effect body (React 19 lint rule).
   useEffect(() => {
+    const timer = window.setTimeout(() => {
     try {
       const saved = localStorage.getItem(BASKET_STORAGE_KEY);
       if (saved) {
@@ -75,6 +77,8 @@ export function ClientAlbum({ initialCards }: { initialCards: AlbumCard[] }) {
       // Ignore storage errors
     }
     setHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialCards]);
 
   useEffect(() => {
